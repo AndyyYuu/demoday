@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>星连资本 Demo Day</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { width:100vw; height:100vh; overflow:hidden; background:#000; cursor:none; touch-action:none; }
+  #photo {
+    position:absolute; inset:0;
+    background: url('photo.png') center/cover no-repeat;
+    z-index:0;
+  }
+  #cv { position:absolute; inset:0; z-index:2; }
+  #hint {
+    position:fixed; bottom:44px; left:50%; transform:translateX(-50%);
+    color:rgba(255,255,255,0.25); font-family:'PingFang SC','Helvetica Neue',sans-serif;
+    font-size:11px; letter-spacing:7px; z-index:20; pointer-events:none;
+    opacity:0; transition:opacity 2s ease;
+  }
+</style>
+</head>
+<body>
+<div id="photo"></div>
+<canvas id="cv"></canvas>
+<div id="hint">向右划动</div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+// Simplex Noise 2D
+// ══════════════════════════════════════════════════════════
+const SN = (() => {
+  const F2 = (Math.sqrt(3) - 1) / 2, G2 = (3 - Math.sqrt(3)) / 6;
+  const GR = [[1,1],[-1,1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+  const raw = new Uint8Array(256).map((_,i)=>i);
+  for (let i=255;i>0;i--){const j=(Math.random()*(i+1))|0;[raw[i],raw[j]]=[raw[j],raw[i]];}
+  const P = new Uint8Array(512).map((_,i)=>raw[i&255]);
+  const dot=(g,x,y)=>g[0]*x+g[1]*y;
+  const co=(t0,g,x,y)=>{const v=t0-x*x-y*y;return v<0?0:v*v*v*v*dot(g,x,y);};
+  return {
+    n(xin,yin){
+      const s=(xin+yin)*F2,i=Math.floor(xin+s),j=Math.floor(yin+s),t=(i+j)*G2;
+      const x0=xin-i+t,y0=yin-j+t;
+      const[i1,j1]=x0>y0?[1,0]:[0,1];
+      const x1=x0-i1+G2,y1=y0-j1+G2,x2=x0-1+2*G2,y2=y0-1+2*G2;
+      const ii=i&255,jj=j&255;
+      return 70*(co(0.5,GR[P[ii+P[jj]]%8],x0,y0)+co(0.5,GR[P[ii+i1+P[jj+j1]]%8],x1,y1)+co(0.5,GR[P[ii+1+P[jj+1]]%8],x2,y2));
+    }
+  };
+})();
+
+// ══════════════════════════════════════════════════════════
+// Canvas
+// ══════════════════════════════════════════════════════════
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const hint = document.getElementById('hint');
+let W=0, H=0;
+
+function resize(){
+  W = cv.width  = window.innerWidth;
+  H = cv.height = window.innerHeight;
+  buildLines();
+}
+window.addEventListener('resize', resize);
+
+// ══════════════════════════════════════════════════════════
+// Mouse  (exact same tracking as wavy-lines source)
+// ══════════════════════════════════════════════════════════
+const mouse = {
+  x:-300, y:300, sx:-300, sy:300,
+  lx:-300, ly:300, v:0, vs:0, a:0, set:false
+};
+
+// ══════════════════════════════════════════════════════════
+// Wavy Line Grid  (adapted from wavy-lines source)
+// ══════════════════════════════════════════════════════════
+const X_GAP=12, Y_GAP=30;
+let lines=[];
+
+function buildLines(){
+  lines=[];
+  const oW=W+200, oH=H+30;
+  const tl=Math.ceil(oW/X_GAP), tp=Math.ceil(oH/Y_GAP);
+  const xs=(W-X_GAP*tl)/2, ys=(H-Y_GAP*tp)/2;
+  for(let i=0;i<=tl;i++){
+    const row=[];
+    for(let j=0;j<=tp;j++){
+      row.push({
+        x:xs+X_GAP*i, y:ys+Y_GAP*j,
+        wave:{x:0,y:0},
+        cur:{x:0,y:0,vx:0,vy:0}
+      });
+    }
+    lines.push(row);
+  }
+}
+
+function movePoints(time){
+  const {sx,sy,vs,a}=mouse;
+  lines.forEach(row=>{
+    row.forEach(p=>{
+      // noise wave (from source)
+      const mv = SN.n((p.x+time*0.0125)*0.002,(p.y+time*0.005)*0.0015)*12;
+      p.wave.x = Math.cos(mv)*32;
+      p.wave.y = Math.sin(mv)*16;
+
+      // mouse spring (from source)
+      const dx=p.x-sx, dy=p.y-sy;
+      const d=Math.hypot(dx,dy);
+      const l=Math.max(175,vs);
+      if(d<l){
+        const s=1-d/l;
+        const f=Math.cos(d*0.001)*s;
+        p.cur.vx += Math.cos(a)*f*l*vs*0.00065;
+        p.cur.vy += Math.sin(a)*f*l*vs*0.00065;
+      }
+      p.cur.vx += (0-p.cur.x)*0.005;
+      p.cur.vy += (0-p.cur.y)*0.005;
+      p.cur.vx *= 0.925;
+      p.cur.vy *= 0.925;
+      p.cur.x  += p.cur.vx*2;
+      p.cur.y  += p.cur.vy*2;
+      p.cur.x   = Math.max(-100,Math.min(100,p.cur.x));
+      p.cur.y   = Math.max(-100,Math.min(100,p.cur.y));
+    });
+  });
+}
+
+function mv(p, withCur=true){
+  return {
+    x: Math.round((p.x+p.wave.x+(withCur?p.cur.x:0))*10)/10,
+    y: Math.round((p.y+p.wave.y+(withCur?p.cur.y:0))*10)/10
+  };
+}
+
+let lineTime = 0; // updated in render
+function drawLines(){
+  // Opacity driven by velocity — disappears when still
+  const br = Math.min(1, mouse.vs/35);
+  if(br < 0.02) return;
+
+  ctx.save();
+  ctx.lineWidth = 0.9;
+  ctx.lineCap   = 'round';
+  ctx.shadowBlur = 6;
+
+  lines.forEach((row, li)=>{
+    // Rainbow hue: shifts by line position + slow time drift
+    const baseX  = row[0].x;
+    const hue    = (baseX / W * 300 + lineTime * 0.018) % 360;
+    const color  = `hsl(${hue},90%,70%)`;
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+
+    row.forEach((p, idx)=>{
+      const isLast = idx===row.length-1;
+      const pt   = mv(p, !isLast);
+      const next = mv(row[idx+1]||p, !isLast);
+
+      // Per-segment alpha: brighter near mouse
+      const dx = p.x - mouse.sx, dy = p.y - mouse.sy;
+      const proximity = Math.max(0, 1 - Math.hypot(dx,dy)/300);
+      const a = (0.035 + proximity * 0.5) * br;
+      if(a < 0.01) return;
+
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y);
+      ctx.lineTo(next.x, next.y);
+      ctx.stroke();
+    });
+  });
+
+  ctx.restore();
+}
+
+// ══════════════════════════════════════════════════════════
+// Elliptical Wound  — realtime, follows swipe distance
+// ══════════════════════════════════════════════════════════
+const wound = {
+  cx: 0, cy: 0, angle: 0,
+  rx: 0, ry: 0, vel: 0,
+  targetRX: 0,
+  ryRatio: 0.28,          // elongated like a scalpel cut
+  noiseOff: Math.random()*300,
+  get alpha(){ return Math.min(1, this.rx/22); },
+  fullOpen: false,
+  done: false
+};
+
+function updateWound(){
+  if(wound.done) return;
+
+  if(wound.fullOpen){
+    // Expand to cover entire screen
+    const diagR = Math.sqrt(W*W+H*H)*0.58;
+    wound.vel += (diagR - wound.rx)*0.028;
+    wound.vel *= 0.86;
+    wound.rx  += wound.vel;
+    // Transition aspect ratio toward circle
+    wound.ryRatio += (1.0 - wound.ryRatio)*0.04;
+    wound.ry = wound.rx * wound.ryRatio;
+
+    if(wound.rx >= diagR*0.97){
+      wound.done = true;
+      cv.style.transition = 'opacity 0.7s ease';
+      cv.style.opacity = '0';
+    }
+    return;
+  }
+
+  // Normal: spring toward targetRX (driven by swipe distance)
+  wound.vel += (wound.targetRX - wound.rx)*0.065;
+  wound.vel *= 0.80;   // 0.80 = crisp, responsive
+  wound.rx  += wound.vel;
+  wound.rx   = Math.max(0, wound.rx);
+  wound.ry   = wound.rx * wound.ryRatio;
+}
+
+function triggerFullOpen(){
+  wound.fullOpen = true;
+  wound.cx = W/2; wound.cy = H/2;
+  hint.style.opacity = '0';
+  // Burst
+  for(let i=0;i<14;i++){
+    const th=Math.random()*Math.PI*2;
+    spawnBubbles(wound.cx+Math.cos(th)*120, wound.cy+Math.sin(th)*60, 4, true);
+  }
+}
+
+// Build the organic ellipse path (Perlin noise on boundary)
+function woundPath(t){
+  const {cx,cy,rx,ry,angle,noiseOff}=wound;
+  if(rx<0.5) return null;
+  const N=90, path=new Path2D();
+  for(let i=0;i<=N;i++){
+    const th = (i/N)*Math.PI*2;
+    const nm = SN.n(Math.cos(th)*1.8+noiseOff+t*0.0007, Math.sin(th)*1.8+noiseOff)*9;
+    const ex = (rx+nm)*Math.cos(th);
+    const ey = (ry+nm*(ry/Math.max(rx,1)))*Math.sin(th);
+    const ca=Math.cos(angle), sa=Math.sin(angle);
+    const px=cx+ex*ca-ey*sa;
+    const py=cy+ex*sa+ey*ca;
+    i===0 ? path.moveTo(px,py) : path.lineTo(px,py);
+  }
+  path.closePath();
+  return path;
+}
+
+function drawWound(t){
+  if(wound.rx < 0.5) return;
+
+  // ① Punch transparent hole in black overlay
+  const hole = woundPath(t);
+  if(hole){
+    ctx.save();
+    ctx.globalCompositeOperation='destination-out';
+    ctx.fillStyle='rgba(0,0,0,1)';
+    ctx.fill(hole);
+    ctx.restore();
+  }
+
+  // ② Neon edge (4 layers, like neon lasso)
+  const passes=[
+    {w:26, a:0.10, c:'#2277ee', b:55},
+    {w: 9, a:0.40, c:'#88bbff', b:22},
+    {w: 3, a:0.78, c:'#cce8ff', b:10},
+    {w: 1, a:1.00, c:'#ffffff', b: 4},
+  ];
+  const ep = woundPath(t);
+  if(!ep) return;
+  for(const p of passes){
+    ctx.save();
+    ctx.globalAlpha = wound.alpha*p.a;
+    ctx.strokeStyle = p.c;
+    ctx.lineWidth   = p.w;
+    ctx.shadowColor = p.c;
+    ctx.shadowBlur  = p.b;
+    ctx.stroke(ep);
+    ctx.restore();
+  }
+
+  // ③ Tiny light flicker inside the edge
+  if(Math.random()<0.15){
+    const th=Math.random()*Math.PI*2;
+    const px=wound.cx+wound.rx*0.95*Math.cos(th)*Math.cos(wound.angle);
+    const py=wound.cy+wound.rx*0.95*Math.cos(th)*Math.sin(wound.angle);
+    ctx.save();
+    ctx.globalAlpha=wound.alpha*0.7*Math.random();
+    ctx.beginPath();
+    ctx.arc(px,py,Math.random()*3,0,Math.PI*2);
+    ctx.fillStyle='#aaddff';
+    ctx.shadowColor='#aaddff';
+    ctx.shadowBlur=12;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// Soap bubbles
+// ══════════════════════════════════════════════════════════
+let bubbles=[];
+function spawnBubbles(x,y,n,strong){
+  for(let i=0;i<n;i++){
+    bubbles.push({
+      x:x+(Math.random()-.5)*32, y:y+(Math.random()-.5)*32,
+      r:strong?1.5+Math.random()*10:0.4+Math.random()*4,
+      vx:(Math.random()-.5)*(strong?5.5:2.5),
+      vy:-Math.random()*(strong?5.5:2.5)-0.9,
+      a:strong?.88:.45+Math.random()*.4,
+      life:1, decay:strong?.006+Math.random()*.005:.012+Math.random()*.013,
+      h:200+Math.random()*35
+    });
+  }
+}
+function drawBubbles(){
+  bubbles=bubbles.filter(b=>b.life>0);
+  for(const b of bubbles){
+    b.x+=b.vx; b.y+=b.vy; b.vy+=0.055; b.vx*=.98;
+    b.life-=b.decay; b.r*=.988;
+    if(b.r<0.2) continue;
+    ctx.save();
+    ctx.globalAlpha=b.a*b.life;
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+    const g=ctx.createRadialGradient(b.x-b.r*.3,b.y-b.r*.3,0,b.x,b.y,b.r);
+    g.addColorStop(0,`hsla(${b.h},50%,97%,.9)`);
+    g.addColorStop(.55,`hsla(${b.h},40%,78%,.06)`);
+    g.addColorStop(1,`hsla(${b.h},55%,86%,.24)`);
+    ctx.fillStyle=g; ctx.fill();
+    ctx.strokeStyle=`hsla(${b.h},65%,90%,.52)`;
+    ctx.lineWidth=0.55; ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// Render loop
+// ══════════════════════════════════════════════════════════
+function render(t){
+  // Mouse tick (from wavy-lines source)
+  mouse.sx += (mouse.x-mouse.sx)*0.1;
+  mouse.sy += (mouse.y-mouse.sy)*0.1;
+  const dx=mouse.x-mouse.lx, dy=mouse.y-mouse.ly;
+  const d=Math.hypot(dx,dy);
+  mouse.v=d;
+  mouse.vs += (d-mouse.vs)*0.1;
+  mouse.vs  = Math.min(100,mouse.vs);
+  mouse.lx=mouse.x; mouse.ly=mouse.y;
+  mouse.a=Math.atan2(dy,dx);
+  lineTime = t;
+
+  movePoints(t);
+  updateWound();
+
+  // ── Draw ────────────────────────────────────────────────
+  ctx.clearRect(0,0,W,H);
+
+  // Black overlay (covers the photo beneath)
+  ctx.fillStyle='#000';
+  ctx.fillRect(0,0,W,H);
+
+  // Wavy lines (on top of black, disappear when still)
+  drawLines();
+
+  // Elliptical wound (destination-out + neon edge)
+  drawWound(t);
+
+  // Bubbles on top
+  drawBubbles();
+
+  requestAnimationFrame(render);
+}
+
+// ══════════════════════════════════════════════════════════
+// Gesture  — realtime: wound size tracks swipe distance
+// ══════════════════════════════════════════════════════════
+let isSlicing=false, sliceSX=0, sliceSY=0;
+let prevMX=null;
+const FULL_THRESH = 0.20;   // 20% → full open
+
+// ── Shared gesture logic ─────────────────────────────────
+function onPointerMove(cx, cy){
+  const nowVX = prevMX !== null ? cx - prevMX : 0;
+  prevMX = cx;
+
+  mouse.x=cx; mouse.y=cy;
+  if(!mouse.set){
+    mouse.sx=cx; mouse.sy=cy;
+    mouse.lx=cx; mouse.ly=cy;
+    mouse.set=true;
+  }
+
+  if(wound.done) return;
+
+  if(nowVX > 6 && !isSlicing && !wound.fullOpen){
+    isSlicing = true;
+    sliceSX   = cx; sliceSY = cy;
+    wound.noiseOff = Math.random()*300;
+    wound.ryRatio  = 0.28;
+    wound.angle    = 0;
+    hint.style.opacity = '0';
+  }
+  if(nowVX < -4) isSlicing = false;
+
+  if(isSlicing && !wound.fullOpen){
+    const dist     = Math.max(0, cx - sliceSX);
+    const progress = dist / (W * FULL_THRESH);
+
+    wound.cx = sliceSX + dist * 0.5;
+    wound.cy = sliceSY + (cy - sliceSY) * 0.5;
+
+    const maxRX    = Math.min(W * 0.43, 440);
+    wound.targetRX = Math.min(maxRX, progress * maxRX);
+
+    if(Math.random()<0.2) spawnBubbles(cx, wound.cy, 1, false);
+
+    if(progress >= 1){
+      triggerFullOpen();
+      isSlicing = false;
+    }
+  } else if(!wound.fullOpen){
+    wound.targetRX = 0;
+  }
+}
+
+function onPointerEnd(){
+  isSlicing = false;
+  prevMX    = null;
+  if(!wound.fullOpen) wound.targetRX = 0;
+}
+
+// ── Mouse ────────────────────────────────────────────────
+window.addEventListener('mousemove', e=> onPointerMove(e.clientX, e.clientY));
+window.addEventListener('mouseup',   onPointerEnd);
+
+// ── Touch ────────────────────────────────────────────────
+cv.addEventListener('touchstart', e=>{
+  e.preventDefault();
+  const t=e.touches[0];
+  prevMX = t.clientX;
+  mouse.x=t.clientX; mouse.y=t.clientY;
+  mouse.sx=t.clientX; mouse.sy=t.clientY;
+  mouse.lx=t.clientX; mouse.ly=t.clientY;
+  mouse.set=true;
+}, {passive:false});
+
+cv.addEventListener('touchmove', e=>{
+  e.preventDefault();
+  const t=e.touches[0];
+  onPointerMove(t.clientX, t.clientY);
+}, {passive:false});
+
+cv.addEventListener('touchend', e=>{
+  e.preventDefault();
+  onPointerEnd();
+}, {passive:false});
+
+// ══════════════════════════════════════════════════════════
+// Init
+// ══════════════════════════════════════════════════════════
+resize();
+requestAnimationFrame(render);
+setTimeout(()=>{ hint.style.opacity='1'; }, 1200);
+</script>
+</body>
+</html>
